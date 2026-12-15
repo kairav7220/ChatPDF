@@ -7,9 +7,8 @@ from dotenv import load_dotenv
 import streamlit as st
 
 from langchain_huggingface import HuggingFaceEmbeddings
-from langchain_mistralai import ChatMistralAI
 from langchain_groq import ChatGroq
-from langchain_google_genai import ChatGoogleGenerativeAI
+from langchain_openai import ChatOpenAI
 
 from langchain_community.vectorstores import Chroma
 from langchain_core.prompts import ChatPromptTemplate
@@ -30,13 +29,18 @@ def _get(key: str, default=None):
 CHROMA_DIR = _get('CHROMA_DIR', 'chroma_db')
     
 def load_llm():
-    primary = ChatMistralAI(model='ministral-8b-2512', temperature=0.0)
-    fallback = ChatGroq(model='openai/gpt-oss-120b', temperature=0.0)
+    account_id = _get('CLOUDFLARE_ACCOUNT_ID')
+    token = _get('CLOUDFLARE_API_TOKEN')
+    primary = ChatOpenAI(
+        model='@cf/meta/llama-3.3-70b-instruct-fp8-fast',
+        base_url=f'https://api.cloudflare.com/client/v4/accounts/{account_id}/ai/v1',
+        api_key=token,
+        temperature=0.0,
+    )
+    fallback = ChatGroq(model='qwen/qwen3.8-27b', temperature=0.0)
     embeddings = HuggingFaceEmbeddings(model_name='all-MiniLM-L6-v2')
-    secondary_llm = ChatGoogleGenerativeAI(model='gemini-flash-lite-latest', temperature=0.0)
-    tertiary_llm = ChatMistralAI(model='ministral-8b-2512', temperature=0.0, api_key=_get('MISTRAL_API_KEY_2'))
     llm = primary.with_fallbacks([fallback])
-    scorer_llm = tertiary_llm.with_fallbacks([secondary_llm])
+    scorer_llm = primary.with_fallbacks([fallback])
     return embeddings, llm, scorer_llm
 
 def process_pdfs(uploaded_files, embeddings):
@@ -69,7 +73,7 @@ def process_pdfs(uploaded_files, embeddings):
     else:
         vector_store = Chroma.from_documents(documents=all_chunks, embedding=embeddings, persist_directory=CHROMA_DIR)
     
-    return vector_store.as_retriever(search_type='similarity', search_kwargs={'k': 5}), len(all_chunks)
+    return vector_store.as_retriever(search_type='similarity', search_kwargs={'k': 3}), len(all_chunks)
 
 embeddings, llm, scorer_llm = load_llm()
 
@@ -77,7 +81,7 @@ def get_retriever(embeddings):
     if not os.path.exists(CHROMA_DIR):
         return None
     vector_store = Chroma(persist_directory=CHROMA_DIR, embedding_function=embeddings)
-    return vector_store.as_retriever(search_type='similarity', search_kwargs={'k': 5})
+    return vector_store.as_retriever(search_type='similarity', search_kwargs={'k': 3})
 
 retriever = get_retriever(embeddings)
 

@@ -88,20 +88,6 @@ if not st.session_state.messages:
     st.markdown('# :material/question_answer: ChatPDF', text_alignment='center')
     st.markdown('##### :material/hub: Ask anything about your documents', text_alignment='center')
     st.caption('Upload PDFs in the sidebar, then ask questions here.', text_alignment='center')
-    st.markdown('')
-
-    SUGGESTIONS = {
-        ':blue[:material/science:]  What is CRAG?': 'What is CRAG and how does it work?',
-        ':green[:material/upload:]  How do I start?': 'How do I upload documents and start asking questions?',
-        ':violet[:material/quiz:]  What is superconductivity?': 'What is superconductivity?',
-    }
-
-    cols = st.columns([1, 2, 1])
-    with cols[1]:
-        selected = st.pills('Try asking:', list(SUGGESTIONS.keys()), label_visibility='collapsed')
-        if selected:
-            st.session_state.messages.append({'role': 'user', 'content': SUGGESTIONS[selected]})
-            st.rerun()
 
 
 for msg in st.session_state.messages:
