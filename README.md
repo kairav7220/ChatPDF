@@ -25,9 +25,8 @@
   <img src="https://img.shields.io/badge/LangGraph-CRAG-important?logo=langchain" alt="LangGraph"/>
   <img src="https://img.shields.io/badge/ChromaDB-Vector-green" alt="ChromaDB"/>
   <img src="https://img.shields.io/badge/HuggingFace-all--MiniLM--L6--v2-orange?logo=huggingface" alt="all-MiniLM-L6-v2"/>
-  <img src="https://img.shields.io/badge/Mistral-Generation-blue" alt="Mistral"/>
+  <img src="https://img.shields.io/badge/Cloudflare-Workers_AI-orange?logo=cloudflare" alt="Cloudflare Workers AI"/>
   <img src="https://img.shields.io/badge/Groq-Fallback-orange" alt="Groq"/>
-  <img src="https://img.shields.io/badge/Gemini-Scoring-yellow" alt="Gemini"/>
   <img src="https://img.shields.io/badge/Tavily-Web_Search-teal" alt="Tavily"/>
   <img src="https://img.shields.io/badge/Streamlit-UI-red?logo=streamlit&logoColor=white" alt="Streamlit"/>
   <img src="https://img.shields.io/badge/license-MIT-green" alt="MIT License"/>
@@ -43,9 +42,9 @@ Upload PDFs and ask questions using a **Corrective RAG (CRAG)** pipeline that ev
 - **Multi-Source Routing** — CORRECT (score >= 0.7) refines document chunks, INCORRECT (< 0.3) and AMBIGUOUS (mixed) fall back to Tavily web search
 - **Multi-PDF Ingestion** — Upload one or more PDFs, search across all at once
 - **Sentence-Level Filtering** — Refines retrieved chunks into sentences, then keeps only relevant ones before generation
-- **Dual LLM Fallback Chains** — Generation: Mistral -> Groq; Scoring: Gemini with optional Mistral backup for rate limits
+- **Dual LLM Chains** — Cloudflare Workers AI (Llama 3.3 70B) for both generation and scoring, with Groq `qwen/qwen3.8-27b` automatic fallback
 - **Persistent Vector Store** — ChromaDB with HuggingFace embeddings (all-MiniLM-L6-v2)
-- **Streamlit Chat UI** — Clean chat interface with avatars, suggestion chips, and custom styling
+- **Streamlit Chat UI** — Clean chat interface with avatars, source badges, and custom styling
 
 ## Architecture
 
@@ -56,7 +55,7 @@ flowchart LR
     Splitter --> Embed["HuggingFace Embeddings<br/>(all-MiniLM-L6-v2)"]
     Embed --> Vector[("ChromaDB<br/>Vector Store")]
 
-    Query["User Question"] --> Retrieve["Retrieve<br/>(k=5)"]
+    Query["User Question"] --> Retrieve["Retrieve<br/>(k=3)"]
     Vector --> Retrieve
     Retrieve --> Eval["Evaluate Each Doc<br/>(scorer LLM)"]
 
@@ -74,13 +73,13 @@ flowchart LR
 
 | Component | Stack |
 |---|---|
-| **Frontend** | Streamlit (chat UI, avatars, suggestion chips) |
+| **Frontend** | Streamlit (chat UI, avatars, source badges) |
 | **Orchestration** | LangGraph StateGraph (6 nodes, conditional edges) |
 | **Document Loading** | PyPDFLoader + RecursiveCharacterTextSplitter (900 chars, 150 overlap) |
-| **Embeddings** | HuggingFace `all-MiniLM-L6-v2` |
-| **Vector Store** | ChromaDB (persistent local storage, similarity search k=5) |
-| **Generation LLM** | Mistral `mistral-small-latest` -> Groq `gpt-oss-120b` fallback |
-| **Scorer LLM** | Gemini `gemini-flash-lite-latest` (optional Mistral backup via second API key to avoid rate limits) |
+| **Embeddings** | HuggingFace `all-MiniLM-L6-v2` (local, no API key) |
+| **Vector Store** | ChromaDB (persistent local storage, similarity search k=3) |
+| **Generation LLM** | Cloudflare Workers AI `@cf/meta/llama-3.3-70b-instruct-fp8-fast` → Groq `qwen/qwen3.8-27b` fallback |
+| **Scorer LLM** | Same Cloudflare primary → Groq fallback, used for chunk scoring, sentence filtering, and query rewriting |
 | **Web Search** | Tavily (lazy-initialized, optional) |
 | **Secrets** | `st.secrets` with `os.getenv()` fallback |
 
@@ -105,25 +104,26 @@ cd ChatPDF
 pip install -r requirements.txt
 ```
 
-Set your API keys in `.env`:
+Set your API keys in `.env` (see `.env.example`):
 
 ```env
-MISTRAL_API_KEY="your-mistral-key"
-MISTRAL_API_KEY_2="your-second-mistral-key"
+CLOUDFLARE_ACCOUNT_ID="your-cloudflare-account-id"
+CLOUDFLARE_API_TOKEN="your-cloudflare-api-token"
 GROQ_API_KEY="your-groq-key"
-GOOGLE_API_KEY="your-google-gemini-key"
-HUGGINGFACE_API_TOKEN="your-hf-token"
 TAVILY_API_KEY="your-tavily-key"
+CHROMA_DIR="chroma_db"
 ```
 
 ```bash
 streamlit run frontend.py
 ```
 
+Open `http://localhost:8501`, upload PDFs in the sidebar, click **Index documents**, then ask a question.
+
 ## How It Works
 
 1. **Upload** — Add PDFs via the sidebar and click "Index documents". PDFs are split into chunks (900 chars, 150 overlap) and embedded into ChromaDB.
-2. **Retrieve** — System fetches the 5 most similar chunks from ChromaDB using cosine similarity.
+2. **Retrieve** — System fetches the 3 most similar chunks from ChromaDB using cosine similarity.
 3. **Evaluate** — Each retrieved chunk is scored for relevance (0.0-1.0) by the scorer LLM. Chunks scoring >= 0.7 are marked as good.
 4. **Route** — Based on scores:
    - **CORRECT** (at least one chunk >= 0.7): Filter good chunks through sentence-level relevance check, then generate answer from refined context.
@@ -135,20 +135,20 @@ streamlit run frontend.py
 On Streamlit Community Cloud, add your keys in **Settings > Secrets**:
 
 ```toml
-MISTRAL_API_KEY = "your-mistral-key"
-MISTRAL_API_KEY_2 = "your-second-mistral-key"
+CLOUDFLARE_ACCOUNT_ID = "your-cloudflare-account-id"
+CLOUDFLARE_API_TOKEN = "your-cloudflare-api-token"
 GROQ_API_KEY = "your-groq-key"
-GOOGLE_API_KEY = "your-google-gemini-key"
-HUGGINGFACE_API_TOKEN = "your-hf-token"
 TAVILY_API_KEY = "your-tavily-key"
 CHROMA_DIR = "chroma_db"
 ```
+
+Cloudflare Workers AI provides a free daily Neuron allowance, so the app keeps working without a paid LLM key. Groq is used only as an automatic fallback.
 
 ## Project Structure
 
 ```
 ChatPDF/
-├── frontend.py              # Streamlit UI (chat, avatars, suggestion chips)
+├── frontend.py              # Streamlit UI (chat, avatars, source badges)
 ├── backend.py               # CRAG pipeline (LangGraph, 6 nodes, dual LLM chains)
 ├── app.py                   # Original standalone RAG chain (reference)
 ├── create_database.py       # Original ChromaDB builder (reference)
@@ -172,9 +172,8 @@ MIT © [kairav7220](https://github.com/kairav7220)
   Built with <a href="https://python.langchain.com">LangChain</a> ·
   <a href="https://langchain-ai.github.io/langgraph/">LangGraph</a> ·
   <a href="https://www.trychroma.com">ChromaDB</a> ·
-  <a href="https://mistral.ai">Mistral</a> ·
+  <a href="https://cloudflare.com">Cloudflare Workers AI</a> ·
   <a href="https://groq.com">Groq</a> ·
-  <a href="https://ai.google.dev/gemini-api">Gemini</a> ·
   <a href="https://tavily.com">Tavily</a> ·
   <a href="https://huggingface.co/sentence-transformers">Sentence Transformers</a>
 </p>
